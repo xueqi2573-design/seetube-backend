@@ -15,7 +15,7 @@ const rawSession = process.env.STRING_SESSION || process.env.TG_STRING_SESSION |
 const rawChannelId = process.env.CHANNEL_ID || process.env.TG_CHAT_ID;
 
 if (!rawApiId || !apiHash || !rawChannelId) {
-    console.error('Variabel API_ID, API_HASH, atau CHANNEL_ID belum lengkap.');
+    console.error('Variabel TG_API_ID, TG_API_HASH, atau TG_CHAT_ID belum lengkap.');
     process.exit(1);
 }
 
