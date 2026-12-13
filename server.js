@@ -84,7 +84,7 @@ let videos = [
         title: "Video Pertama Saya di SeeTube",
         channel: "SeeTube Cloud",
         thumbnail: "https://picsum.photos/seed/seetube1/640/360",
-        messageId: 8,
+        messageId: 10,
         duration: 600,
         views: 0
     }
