@@ -79,9 +79,6 @@ app.get('/api/stream/:id', async (req, res) => {
     if (!connected) return res.status(503).json({ error: "Telegram tidak bisa connect. Cek STRING_SESSION." });
 
     try {
-        console.log(`[SeeTube] Streaming: ${video.title} (msgId: ${video.messageId})`);
-        video.views = (video.views || 0) + 1;
-
         const messages = await client.getMessages(CHAT_ID, { ids: [video.messageId] });
         if (!messages[0]) return res.status(404).json({ error: "Pesan tidak ada di channel. Cek messageId & TG_CHAT_ID." });
 
@@ -89,39 +86,64 @@ app.get('/api/stream/:id', async (req, res) => {
         const media = msg.document || msg.video;
         if (!media) return res.status(400).json({ error: "Pesan bukan file video. Upload MP4 ke channel." });
 
-        const fileSize = media.size;
+        const fileSize = Number(media.size);
         const mimeType = media.mimeType || 'video/mp4';
 
+        // Batasi chunk maksimum per permintaan (mis. 2 MB) agar streaming responsif dan stabil
+        const MAX_CHUNK = 2 * 1024 * 1024;
+        let start = 0;
+        let end = Math.min(fileSize - 1, MAX_CHUNK - 1);
+        let statusCode = 200;
+
+        if (req.headers.range) {
+            const parts = req.headers.range.replace(/bytes=/, "").split("-");
+            start = parseInt(parts[0], 10) || 0;
+            if (start >= fileSize) {
+                res.status(416).setHeader('Content-Range', `bytes */${fileSize}`);
+                return res.end();
+            }
+            const requestedEnd = parts[1] ? parseInt(parts[1], 10) : Math.min(start + MAX_CHUNK - 1, fileSize - 1);
+            end = Math.min(requestedEnd, start + MAX_CHUNK - 1, fileSize - 1);
+            statusCode = 206;
+        }
+
+        const chunkLength = end - start + 1;
+
+        res.status(statusCode);
         res.setHeader('Content-Type', mimeType);
         res.setHeader('Accept-Ranges', 'bytes');
-        res.setHeader('Cache-Control', 'public, max-age=3600');
-
-        const range = req.headers.range;
-        let offset = 0;
-        let limit = fileSize - 1;
-
-        if (range) {
-            const parts = range.replace(/bytes=/, "").split("-");
-            offset = parseInt(parts[0], 10);
-            limit = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
-            res.status(206);
-            res.setHeader('Content-Range', `bytes ${offset}-${limit}/${fileSize}`);
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Content-Length', chunkLength);
+        if (statusCode === 206) {
+            res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
         }
-        res.setHeader('Content-Length', limit - offset + 1);
 
-        const buffer = await client.downloadMedia(msg, {
-            offset: offset,
-            limit: limit - offset + 1
-        });
+        video.views = (video.views || 0) + 1;
 
-        if (Buffer.isBuffer(buffer)) {
-            res.send(buffer);
-        } else {
-            res.status(500).json({ error: "Gagal download dari Telegram" });
+        let sent = 0;
+        for await (const chunk of client.iterDownload({
+            file: media,
+            offset: BigInt(start),
+            requestSize: 512 * 1024
+        })) {
+            if (res.writableEnded || res.closed) break;
+
+            const remaining = chunkLength - sent;
+            if (remaining <= 0) break;
+
+            const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
+            res.write(slice);
+            sent += slice.length;
         }
+
+        res.end();
     } catch (error) {
         console.error("[SeeTube Error]", error);
-        res.status(500).json({ error: "Gagal streaming: " + error.message });
+        if (!res.headersSent) {
+            res.status(500).json({ error: "Gagal streaming: " + error.message });
+        } else {
+            res.end();
+        }
     }
 });
 
