@@ -9,7 +9,6 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-// === KONFIGURASI TELEGRAM ===
 const API_ID = parseInt(process.env.TG_API_ID);
 const API_HASH = process.env.TG_API_HASH;
 const STRING_SESSION = process.env.TG_STRING_SESSION;
@@ -22,7 +21,6 @@ const client = new TelegramClient(
     { connectionRetries: 5 }
 );
 
-// Flag koneksi (lazy connect agar tidak crash saat startup)
 let isConnected = false;
 async function ensureConnected() {
     if (isConnected) return true;
@@ -37,20 +35,19 @@ async function ensureConnected() {
     }
 }
 
-// === DATABASE VIDEO (GANTI messageId dengan ID ASLI dari channel Anda) ===
+// === DATABASE VIDEO ===
 let videos = [
     {
         id: "1",
         title: "Video Pertama Saya di SeeTube",
         channel: "SeeTube Cloud",
         thumbnail: "https://picsum.photos/seed/seetube1/640/360",
-        messageId: 12,        // ← GANTI dengan messageId ASLI (Langkah 3)
+        messageId: 12,        // ← NANTI GANTI dengan messageId ASLI
         duration: 600,
         views: 0
     }
 ];
 
-// === ROUTE: HOME ===
 app.get('/', (req, res) => {
     res.json({
         name: "SeeTube API",
@@ -61,7 +58,6 @@ app.get('/', (req, res) => {
     });
 });
 
-// === ROUTE: DAFTAR VIDEO ===
 app.get('/api/videos', (req, res) => {
     const response = videos.map(v => ({
         id: v.id,
@@ -75,12 +71,10 @@ app.get('/api/videos', (req, res) => {
     res.json(response);
 });
 
-// === ROUTE: STREAMING VIDEO (ASLI dari Telegram) ===
 app.get('/api/stream/:id', async (req, res) => {
     const video = videos.find(v => v.id === req.params.id);
     if (!video) return res.status(404).json({ error: "Video tidak ditemukan" });
 
-    // Pastikan koneksi Telegram aktif
     const connected = await ensureConnected();
     if (!connected) return res.status(503).json({ error: "Telegram tidak bisa connect. Cek STRING_SESSION." });
 
@@ -102,7 +96,6 @@ app.get('/api/stream/:id', async (req, res) => {
         res.setHeader('Accept-Ranges', 'bytes');
         res.setHeader('Cache-Control', 'public, max-age=3600');
 
-        // Handle seek (range request)
         const range = req.headers.range;
         let offset = 0;
         let limit = fileSize - 1;
@@ -116,7 +109,6 @@ app.get('/api/stream/:id', async (req, res) => {
         }
         res.setHeader('Content-Length', limit - offset + 1);
 
-        // Download chunk dari Telegram dan kirim ke browser
         const buffer = await client.downloadMedia(msg, {
             offset: offset,
             limit: limit - offset + 1
@@ -133,14 +125,11 @@ app.get('/api/stream/:id', async (req, res) => {
     }
 });
 
-// === HEALTH CHECK ===
 app.get('/health', (req, res) => {
     res.json({ status: "OK", telegramConnected: isConnected, uptime: process.uptime() });
 });
 
-// === START SERVER ===
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
     console.log(`🎬 SeeTube API running on port ${PORT}`);
-    // Koneksi Telegram dilakukan lazy saat request pertama (lihat ensureConnected)
 });
