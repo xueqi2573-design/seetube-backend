@@ -190,6 +190,7 @@ app.get('/health', (req, res) => {
     });
 });
 
+
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
     console.log(`🎬 SeeTube API running on port ${PORT}`);
