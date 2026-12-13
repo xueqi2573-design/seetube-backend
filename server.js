@@ -21,7 +21,7 @@ if (!rawApiId || !apiHash || !rawChannelId) {
 
 const apiId = Number(rawApiId);
 const stringSession = new StringSession(rawSession);
-const CHANNEL_ID = BigInt(rawChannelId);
+const TG_CHAT_ID = BigInt(rawChannelId);
 
 const client = new TelegramClient(stringSession, apiId, apiHash, {
     connectionRetries: 5,
@@ -36,7 +36,7 @@ async function ensureConnected() {
 app.get('/api/videos', async (req, res) => {
     try {
         await ensureConnected();
-        const messages = await client.getMessages(CHANNEL_ID, { limit: 30 });
+        const messages = await client.getMessages(TG_CHAT_ID, { limit: 30 });
         const videos = [];
 
         for (const msg of messages) {
@@ -67,7 +67,7 @@ app.get('/api/stream/:msgId', async (req, res) => {
     try {
         await ensureConnected();
         const msgId = Number(req.params.msgId);
-        const messages = await client.getMessages(CHANNEL_ID, { ids: [msgId] });
+        const messages = await client.getMessages(TG_CHAT_ID, { ids: [msgId] });
         const msg = messages[0];
 
         if (!msg || !msg.media || !msg.media.document) {
