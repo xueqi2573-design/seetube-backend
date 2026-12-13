@@ -42,7 +42,7 @@ let videos = [
         title: "Video Pertama Saya di SeeTube",
         channel: "SeeTube Cloud",
         thumbnail: "https://picsum.photos/seed/seetube1/640/360",
-        messageId:3,        // ← NANTI GANTI dengan messageId ASLI
+        messageId: 6,        // ← NANTI GANTI dengan messageId ASLI
         duration: 600,
         views: 0
     }
