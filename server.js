@@ -4,30 +4,43 @@ const cors = require('cors');
 const bigInt = require('big-integer');
 const { TelegramClient } = require('telegram');
 const { StringSession } = require('telegram/sessions');
-const input = require('input');
 
 const app = express();
 app.use(cors());
 
-const rawApiId = process.env.API_ID || process.env.TG_API_ID;
-const apiHash = process.env.API_HASH || process.env.TG_API_HASH;
-const rawSession = process.env.STRING_SESSION || process.env.TG_STRING_SESSION || '';
-const rawChannelId = process.env.CHANNEL_ID || process.env.TG_CHAT_ID;
+const rawApiId = (process.env.API_ID || process.env.TG_API_ID || '').trim();
+const apiHash = (process.env.API_HASH || process.env.TG_API_HASH || '').trim();
+const rawSession = (process.env.STRING_SESSION || process.env.TG_STRING_SESSION || '').trim();
+const rawChannelId = (process.env.CHANNEL_ID || process.env.TG_CHAT_ID || '').trim();
 
 if (!rawApiId || !apiHash || !rawChannelId) {
-    console.error('Variabel TG_API_ID, TG_API_HASH, atau TG_CHAT_ID belum lengkap.');
+    console.error('Variabel API_ID/TG_API_ID, API_HASH/TG_API_HASH, atau CHANNEL_ID/TG_CHAT_ID belum lengkap.');
     process.exit(1);
 }
 
 const apiId = Number(rawApiId);
-const stringSession = new StringSession(rawSession);
-const TG_CHAT_ID = BigInt(rawChannelId);
+if (!Number.isInteger(apiId) || apiId <= 0) {
+    console.error('Nilai API_ID/TG_API_ID tidak valid:', rawApiId);
+    process.exit(1);
+}
 
+let channelId;
+try {
+    channelId = BigInt(rawChannelId);
+} catch (err) {
+    console.error('Nilai CHANNEL_ID/TG_CHAT_ID tidak valid untuk BigInt:', rawChannelId);
+    process.exit(1);
+}
+
+const stringSession = new StringSession(rawSession);
 const client = new TelegramClient(stringSession, apiId, apiHash, {
     connectionRetries: 5,
 });
 
 async function ensureConnected() {
+    if (!rawSession) {
+        throw new Error('STRING_SESSION / TG_STRING_SESSION kosong di environment.');
+    }
     if (!client.connected) {
         await client.connect();
     }
@@ -36,7 +49,7 @@ async function ensureConnected() {
 app.get('/api/videos', async (req, res) => {
     try {
         await ensureConnected();
-        const messages = await client.getMessages(TG_CHAT_ID, { limit: 30 });
+        const messages = await client.getMessages(channelId, { limit: 30 });
         const videos = [];
 
         for (const msg of messages) {
@@ -67,7 +80,7 @@ app.get('/api/stream/:msgId', async (req, res) => {
     try {
         await ensureConnected();
         const msgId = Number(req.params.msgId);
-        const messages = await client.getMessages(TG_CHAT_ID, { ids: [msgId] });
+        const messages = await client.getMessages(channelId, { ids: [msgId] });
         const msg = messages[0];
 
         if (!msg || !msg.media || !msg.media.document) {
@@ -140,19 +153,14 @@ process.on('uncaughtException', (err) => {
     const PORT = process.env.PORT || 3000;
     app.listen(PORT, () => console.log(`Server berjalan di port ${PORT}`));
 
+    if (!rawSession) {
+        console.warn('STRING_SESSION / TG_STRING_SESSION kosong. Isi di Variables Railway agar bisa konek ke Telegram.');
+        return;
+    }
+
     try {
-        if (rawSession) {
-            await client.connect();
-            console.log('Berhasil terhubung ke Telegram dengan STRING_SESSION!');
-        } else {
-            await client.start({
-                phoneNumber: async () => await input.text('Masukkan nomor Telegram (+62...): '),
-                password: async () => await input.text('Password 2FA (kosongkan jika tidak ada): '),
-                phoneCode: async () => await input.text('Masukkan kode OTP Telegram: '),
-                onError: (err) => console.log(err),
-            });
-            console.log('Berhasil terhubung ke Telegram!');
-        }
+        await client.connect();
+        console.log('Berhasil terhubung ke Telegram dengan STRING_SESSION!');
     } catch (err) {
         console.error('Koneksi awal Telegram gagal (akan dicoba saat request masuk):', err);
     }
