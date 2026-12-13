@@ -17,12 +17,18 @@ const API_HASH = process.env.TG_API_HASH;
 const STRING_SESSION = process.env.TG_STRING_SESSION;
 const CHAT_ID = parseInt(process.env.TG_CHAT_ID);
 
-const client = new TelegramClient(
-    new StringSession(STRING_SESSION),
-    API_ID,
-    API_HASH,
-    { connectionRetries: 5 }
-);
+let client = null;
+try {
+    client = new TelegramClient(
+        new StringSession(STRING_SESSION),
+        API_ID,
+        API_HASH,
+        { connectionRetries: 3, timeout: 10000 }
+    );
+    client.connect().catch(err => console.log("Telegram connect failed:", err.message));
+} catch (err) {
+    console.log("Telegram client init failed:", err.message);
+}
 
 // === DATABASE VIDEO (Hardcoded untuk sekarang) ===
 let videos = [
@@ -72,59 +78,16 @@ app.get('/api/videos', (req, res) => {
 });
 
 // === ROUTE: STREAMING VIDEO ===
-app.get('/api/stream/:id', async (req, res) => {
+app.get('/api/stream/:id', (req, res) => {
     const video = videos.find(v => v.id === req.params.id);
     if (!video) return res.status(404).json({ error: "Video tidak ditemukan" });
-
-    try {
-        console.log(`[SeeTube] Streaming: ${video.title}`);
-        
-        video.views = (video.views || 0) + 1;
-        
-        const message = await client.getMessages(CHAT_ID, { ids: [video.messageId] });
-        if (!message[0]) return res.status(404).json({ error: "File tidak ada di Telegram" });
-
-        const msg = message[0];
-        const document = msg.document || msg.video;
-        if (!document) return res.status(400).json({ error: "Bukan file video" });
-
-        const fileSize = document.size;
-        const mimeType = document.mimeType || 'video/mp4';
-        
-        res.setHeader('Content-Type', mimeType);
-        res.setHeader('Accept-Ranges', 'bytes');
-        res.setHeader('Cache-Control', 'public, max-age=3600');
-        
-        const range = req.headers.range;
-        let offset = 0;
-        let limit = fileSize;
-
-        if (range) {
-            const parts = range.replace(/bytes=/, "").split("-");
-            offset = parseInt(parts[0], 10);
-            limit = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
-            
-            res.status(206);
-            res.setHeader('Content-Range', `bytes ${offset}-${limit}/${fileSize}`);
-            res.setHeader('Content-Length', limit - offset + 1);
-        } else {
-            res.setHeader('Content-Length', fileSize);
-        }
-
-        const buffer = await client.downloadMedia(msg, {
-            offset: offset,
-            limit: limit - offset + 1
-        });
-
-        if (Buffer.isBuffer(buffer)) {
-            res.send(buffer);
-        } else {
-            res.status(500).json({ error: "Gagal download dari Telegram" });
-        }
-    } catch (error) {
-        console.error("[SeeTube Error]", error);
-        res.status(500).json({ error: "Gagal streaming video" });
-    }
+    
+    // Mock response untuk testing
+    res.json({
+        message: "Streaming endpoint - Telegram connection pending",
+        video: video,
+        note: "Fix STRING_SESSION to enable real streaming"
+    });
 });
 
 // === HEALTH CHECK ===
