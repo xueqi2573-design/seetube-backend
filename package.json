@@ -1,4 +1,16 @@
 {
+  "name": "seetube-backend",
+  "version": "1.0.0",
+  "main": "server.js",
   "scripts": {
-  "start": "node server.js"
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "big-integer": "^1.6.51",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "input": "^1.0.2",
+    "telegram": "^2.26.21"
+  }
 }
