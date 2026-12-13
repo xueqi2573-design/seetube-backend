@@ -9,21 +9,25 @@ const input = require('input');
 const app = express();
 app.use(cors());
 
-const apiId = Number(process.env.API_ID);
-const apiHash = process.env.API_HASH;
-const stringSession = new StringSession(process.env.STRING_SESSION || '');
-const CHANNEL_ID = BigInt(process.env.CHANNEL_ID);
+const rawApiId = process.env.API_ID || process.env.TG_API_ID;
+const apiHash = process.env.API_HASH || process.env.TG_API_HASH;
+const rawSession = process.env.STRING_SESSION || process.env.TG_STRING_SESSION || '';
+const rawChannelId = process.env.CHANNEL_ID || process.env.TG_CHAT_ID;
 
-if (!apiId || !apiHash || !process.env.CHANNEL_ID) {
-    console.error('Environment variables API_ID, API_HASH, atau CHANNEL_ID belum lengkap.');
+if (!rawApiId || !apiHash || !rawChannelId) {
+    console.error('Variabel API_ID, API_HASH, atau CHANNEL_ID belum lengkap.');
     process.exit(1);
 }
+
+const apiId = Number(rawApiId);
+const stringSession = new StringSession(rawSession);
+const CHANNEL_ID = BigInt(rawChannelId);
 
 const client = new TelegramClient(stringSession, apiId, apiHash, {
     connectionRetries: 5,
 });
 
-// 1. Endpoint untuk mengambil daftar video dari Channel Telegram asli
+// 1. Daftar video dari Channel Telegram asli
 app.get('/api/videos', async (req, res) => {
     try {
         if (!client.connected) {
@@ -93,7 +97,7 @@ app.get('/api/stream/:msgId', async (req, res) => {
 
         const parts = range.replace(/bytes=/, '').split('-');
         const start = parseInt(parts[0], 10) || 0;
-        const chunkSize = 3 * 1024 * 1024; // Maksimal 3 MB per request
+        const chunkSize = 3 * 1024 * 1024;
         const end = parts[1]
             ? Math.min(parseInt(parts[1], 10), fileSize - 1)
             : Math.min(start + chunkSize - 1, fileSize - 1);
@@ -135,12 +139,16 @@ process.on('uncaughtException', (err) => {
 });
 
 (async () => {
-    await client.start({
-        phoneNumber: async () => await input.text('Masukkan nomor Telegram (+62...): '),
-        password: async () => await input.text('Password 2FA (kosongkan jika tidak ada): '),
-        phoneCode: async () => await input.text('Masukkan kode OTP Telegram: '),
-        onError: (err) => console.log(err),
-    });
+    if (rawSession) {
+        await client.connect();
+    } else {
+        await client.start({
+            phoneNumber: async () => await input.text('Masukkan nomor Telegram (+62...): '),
+            password: async () => await input.text('Password 2FA (kosongkan jika tidak ada): '),
+            phoneCode: async () => await input.text('Masukkan kode OTP Telegram: '),
+            onError: (err) => console.log(err),
+        });
+    }
 
     console.log('Berhasil terhubung ke Telegram!');
     const PORT = process.env.PORT || 3000;
