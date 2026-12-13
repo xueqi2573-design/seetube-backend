@@ -1,4 +1,4 @@
-// server.js - SeeTube Backend API (v3.0 - Streaming Stabil & Tahan Putus)
+// server.js - SeeTube Backend API (v3.1 - Streaming Stabil, Blok Selaras & Diagnostik Lengkap)
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
@@ -54,9 +54,7 @@ async function ensureConnected() {
 
     connectingPromise = (async () => {
         try {
-            if (client.disconnected) {
-                await client.connect();
-            } else if (!client.connected) {
+            if (!client.connected) {
                 await client.connect();
             }
             isConnected = Boolean(client.connected);
@@ -123,7 +121,7 @@ function normalizeVideoMimeType(media) {
 app.get('/', (req, res) => {
     res.json({
         name: "SeeTube API",
-        version: "3.0.0",
+        version: "3.1.0",
         status: "running",
         platform: "Railway",
         endpoints: ["/api/videos", "/api/stream/:id", "/health"]
@@ -166,6 +164,7 @@ app.head('/api/stream/:id', async (req, res) => {
         res.setHeader("Accept-Ranges", "bytes");
         res.end();
     } catch (err) {
+        isConnected = false;
         console.error("[SeeTube HEAD Error]", err.message);
         res.status(500).end();
     }
@@ -194,7 +193,7 @@ app.get('/api/stream/:id', async (req, res) => {
     });
 
     try {
-        console.log(`[SeeTube] Streaming: ${video.title} (id: ${video.id}, msgId: ${video.messageId}, range: ${req.headers.range || "none"})`);
+        console.log(`[SeeTube] Streaming: ${video.title} (id: ${video.id}, msgId: ${video.messageId}, reqRange: ${req.headers.range || "none"})`);
 
         const messages = await client.getMessages(CHAT_ID, { ids: [Number(video.messageId)] });
         const msg = messages && messages[0];
@@ -213,9 +212,12 @@ app.get('/api/stream/:id', async (req, res) => {
         }
 
         const mimeType = normalizeVideoMimeType(media);
+        console.log(`[SeeTube] Media -> mime: ${mimeType}, size: ${fileSize}, reqRange: ${req.headers.range || "none"}`);
 
         // Maksimal 3 MB per respons agar streaming responsif & tidak membebani memori
         const MAX_CHUNK_SIZE = 3 * 1024 * 1024;
+        const BLOCK_SIZE = 131072; // 128 KB (ukuran blok standar GramJS)
+
         let start = 0;
         let end = Math.min(fileSize - 1, MAX_CHUNK_SIZE - 1);
         let statusCode = 200;
@@ -232,7 +234,6 @@ app.get('/api/stream/:id', async (req, res) => {
             const endStr = match[2];
 
             if (startStr === "" && endStr !== "") {
-                // Suffix range, misal bytes=-500
                 const suffixLen = parseInt(endStr, 10);
                 start = Math.max(0, fileSize - suffixLen);
                 end = fileSize - 1;
@@ -261,6 +262,7 @@ app.get('/api/stream/:id', async (req, res) => {
         }
 
         const contentLength = end - start + 1;
+        console.log(`[SeeTube] Kirim range: ${start}-${end}/${fileSize} (${contentLength} bytes, status ${statusCode})`);
 
         res.status(statusCode);
         res.setHeader("Content-Type", mimeType);
@@ -271,12 +273,15 @@ app.get('/api/stream/:id', async (req, res) => {
             res.setHeader("Content-Range", `bytes ${start}-${end}/${fileSize}`);
         }
 
+        // Selaraskan offset ke kelipatan BLOCK_SIZE agar awal chunk GramJS konsisten
+        const alignedStart = Math.floor(start / BLOCK_SIZE) * BLOCK_SIZE;
+        let skipBytes = start - alignedStart;
         let sentBytes = 0;
         let viewIncremented = false;
 
         const downloadIter = client.iterDownload({
             file: media,
-            offset: BigInt(start),
+            offset: BigInt(alignedStart),
             requestSize: 512 * 1024
         });
 
@@ -294,7 +299,19 @@ app.get('/api/stream/:id', async (req, res) => {
                 continue;
             }
 
-            const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
+            let workingChunk = chunk;
+
+            // Buang byte di awal blok jika alignedStart lebih kecil dari start yang diminta
+            if (skipBytes > 0) {
+                if (workingChunk.length <= skipBytes) {
+                    skipBytes -= workingChunk.length;
+                    continue;
+                }
+                workingChunk = workingChunk.subarray(skipBytes);
+                skipBytes = 0;
+            }
+
+            const slice = workingChunk.length > remaining ? workingChunk.subarray(0, remaining) : workingChunk;
             const canContinue = res.write(slice);
             sentBytes += slice.length;
 
@@ -303,7 +320,6 @@ app.get('/api/stream/:id', async (req, res) => {
                 viewIncremented = true;
             }
 
-            // Hormati backpressure stream HTTP jika buffer keluaran penuh
             if (!canContinue) {
                 await new Promise(resolve => res.once("drain", resolve));
             }
@@ -345,5 +361,5 @@ process.on("uncaughtException", (err) => {
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
-    console.log(`🎬 SeeTube API v3.0 running on port ${PORT}`);
+    console.log(`🎬 SeeTube API v3.1 running on port ${PORT}`);
 });
