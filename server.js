@@ -48,7 +48,7 @@ let videos = [
         title: "Video Pertama Saya di SeeTube",
         channel: "SeeTube Cloud",
         thumbnail: "https://picsum.photos/seed/seetube1/640/360",
-        messageId: 6, // Sesuaikan dengan messageId video asli di channel Telegram
+        messageId: 8, // Sesuaikan dengan messageId video asli di channel Telegram
         duration: 600,
         views: 0
     }
