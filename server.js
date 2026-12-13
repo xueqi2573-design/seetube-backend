@@ -1,7 +1,7 @@
-const bigInt = require('big-integer');
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
+const bigInt = require('big-integer');
 const { TelegramClient } = require('telegram');
 const { StringSession } = require('telegram/sessions');
 const input = require('input');
@@ -9,18 +9,33 @@ const input = require('input');
 const app = express();
 app.use(cors());
 
-const apiId = Number(process.env.API_ID);
-const apiHash = process.env.API_HASH;
-const stringSession = new StringSession(process.env.STRING_SESSION || '');
-const CHANNEL_ID = BigInt(process.env.CHANNEL_ID); // Contoh: -1001234567890n
+const rawApiId = process.env.API_ID || process.env.TG_API_ID;
+const apiHash = process.env.API_HASH || process.env.TG_API_HASH;
+const rawSession = process.env.STRING_SESSION || process.env.TG_STRING_SESSION || '';
+const rawChannelId = process.env.CHANNEL_ID || process.env.TG_CHAT_ID;
+
+if (!rawApiId || !apiHash || !rawChannelId) {
+    console.error('Variabel API_ID, API_HASH, atau CHANNEL_ID belum lengkap.');
+    process.exit(1);
+}
+
+const apiId = Number(rawApiId);
+const stringSession = new StringSession(rawSession);
+const CHANNEL_ID = BigInt(rawChannelId);
 
 const client = new TelegramClient(stringSession, apiId, apiHash, {
     connectionRetries: 5,
 });
 
-// 1. Endpoint untuk mengambil daftar video dari Channel Telegram
+async function ensureConnected() {
+    if (!client.connected) {
+        await client.connect();
+    }
+}
+
 app.get('/api/videos', async (req, res) => {
     try {
+        await ensureConnected();
         const messages = await client.getMessages(CHANNEL_ID, { limit: 30 });
         const videos = [];
 
@@ -32,24 +47,25 @@ app.get('/api/videos', async (req, res) => {
 
                 videos.push({
                     id: msg.id,
-                    title: msg.message || fileNameAttr?.fileName || `Video #${msg.id}`,
+                    title: fileNameAttr?.fileName || msg.message || `Video #${msg.id}`,
                     size: Number(doc.size),
                     duration: videoAttr ? videoAttr.duration : 0,
                     mimeType: doc.mimeType,
-                    date: msg.date
+                    date: msg.date,
                 });
             }
         }
+
         res.json(videos);
     } catch (err) {
-        console.error(err);
+        console.error('Gagal mengambil daftar video:', err);
         res.status(500).json({ error: 'Gagal mengambil daftar video dari Telegram' });
     }
 });
 
-// 2. Endpoint Streaming Video (Mendukung Seeking / Geser Durasi)
 app.get('/api/stream/:msgId', async (req, res) => {
     try {
+        await ensureConnected();
         const msgId = Number(req.params.msgId);
         const messages = await client.getMessages(CHANNEL_ID, { ids: [msgId] });
         const msg = messages[0];
@@ -67,18 +83,23 @@ app.get('/api/stream/:msgId', async (req, res) => {
                 'Content-Length': fileSize,
                 'Content-Type': doc.mimeType || 'video/mp4',
             });
-            for await (const chunk of client.iterDownload({ file: msg.media, requestSize: 512 * 1024 })) {
+
+            for await (const chunk of client.iterDownload({
+                file: msg.media,
+                requestSize: 512 * 1024,
+            })) {
                 res.write(chunk);
             }
             return res.end();
         }
 
-        // Parsing header Range (contoh: "bytes=1048576-")
         const parts = range.replace(/bytes=/, '').split('-');
-        const start = parseInt(parts[0], 10);
-        const chunkSize = 3 * 1024 * 1024; // Maksimal 3 MB per request agar ringan
-        const end = parts[1] ? parseInt(parts[1], 10) : Math.min(start + chunkSize - 1, fileSize - 1);
-        const contentLength = end - start + 1;
+        const start = parseInt(parts[0], 10) || 0;
+        const chunkSize = 3 * 1024 * 1024;
+        const end = parts[1]
+            ? Math.min(parseInt(parts[1], 10), fileSize - 1)
+            : Math.min(start + chunkSize - 1, fileSize - 1);
+        const contentLength = Math.max(0, end - start + 1);
 
         res.writeHead(206, {
             'Content-Range': `bytes ${start}-${end}/${fileSize}`,
@@ -90,7 +111,7 @@ app.get('/api/stream/:msgId', async (req, res) => {
         let downloaded = 0;
         for await (const chunk of client.iterDownload({
             file: msg.media,
-            offset: bigInt(Number.isFinite(start) ? start :0),
+            offset: bigInt(start),
             limit: contentLength,
             requestSize: 512 * 1024,
         })) {
@@ -101,23 +122,38 @@ app.get('/api/stream/:msgId', async (req, res) => {
         res.end();
     } catch (err) {
         console.error('Stream error:', err);
-        if (!res.headersSent) res.status(500).send('Error streaming video');
+        if (!res.headersSent) {
+            res.status(500).send('Error streaming video');
+        }
     }
 });
 
-// Jalankan server dan login Telegram
+process.on('unhandledRejection', (reason) => {
+    console.error('Unhandled Rejection:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+    console.error('Uncaught Exception:', err);
+});
+
 (async () => {
-    await client.start({
-        phoneNumber: async () => await input.text('Masukkan nomor Telegram (+62...): '),
-        password: async () => await input.text('Password 2FA (kosongkan jika tidak ada): '),
-        phoneCode: async () => await input.text('Masukkan kode OTP Telegram: '),
-        onError: (err) => console.log(err),
-    });
-
-    console.log('Berhasil terhubung ke Telegram!');
-    // Simpan teks STRING_SESSION ini ke file .env agar tidak perlu OTP ulang saat restart
-    console.log('STRING_SESSION:', client.session.save());
-
     const PORT = process.env.PORT || 3000;
     app.listen(PORT, () => console.log(`Server berjalan di port ${PORT}`));
+
+    try {
+        if (rawSession) {
+            await client.connect();
+            console.log('Berhasil terhubung ke Telegram dengan STRING_SESSION!');
+        } else {
+            await client.start({
+                phoneNumber: async () => await input.text('Masukkan nomor Telegram (+62...): '),
+                password: async () => await input.text('Password 2FA (kosongkan jika tidak ada): '),
+                phoneCode: async () => await input.text('Masukkan kode OTP Telegram: '),
+                onError: (err) => console.log(err),
+            });
+            console.log('Berhasil terhubung ke Telegram!');
+        }
+    } catch (err) {
+        console.error('Koneksi awal Telegram gagal (akan dicoba saat request masuk):', err);
+    }
 })();
